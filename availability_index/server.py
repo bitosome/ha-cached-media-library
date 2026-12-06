@@ -46,6 +46,19 @@ NON_POLICY_KEYS = frozenset({
     'openposterdbParameters', 'posterService', 'usePosterRedirectApi',
     'usePosterServiceForMeta',
 })
+# Settings that only order the accepted streams. Whether any cached stream is
+# accepted does not depend on them, so changing them keeps confirmations,
+# unless a filtering expression reads the order or the scores they produce.
+ORDERING_KEYS = frozenset({
+    'preferredResolutions', 'preferredQualities', 'preferredLanguages',
+    'preferredSubtitles', 'preferredVisualTags', 'preferredAudioTags',
+    'preferredAudioChannels', 'preferredStreamTypes', 'preferredEncodes',
+    'preferredRegexPatterns', 'preferredReleaseGroups', 'preferredKeywords',
+    'preferredStreamExpressions', 'rankedStreamExpressions', 'rankedRegexPatterns',
+})
+FILTER_EXPRESSION_KEYS = ('requiredStreamExpressions', 'excludedStreamExpressions', 'includedStreamExpressions')
+ORDER_DEPENDENT = re.compile(r'\b(?:seScore|streamExpressionScore|regexScore|seMatched|seMatchedInRange|'
+                             r'rseMatched|regexMatched|regexMatchedInRange|slice|pin|perGroup)\s*\(')
 STRICT_FILTER = "cached(service(streams, 'torbox'))"
 APP_VERSION = '0.12.0'  # Keep in sync with config.yaml; clients read it for caching.
 
@@ -201,8 +214,22 @@ def series_probes(videos):
     return list(dict.fromkeys((opener(max(seasons)), opener(min(seasons)))))
 
 
-def policy_fingerprint(config):
-    policy = {k: copy.deepcopy(v) for k, v in config.items() if k not in NON_POLICY_KEYS}
+def ordering_affects_acceptance(config):
+    for key in FILTER_EXPRESSION_KEYS:
+        for item in config.get(key) or []:
+            text = item.get('expression', '') if isinstance(item, dict) else item
+            if not isinstance(text, str) or ORDER_DEPENDENT.search(text):
+                return True
+    return False
+
+
+def policy_fingerprint(config, legacy=False):
+    """Hash of the settings that decide whether a stream is accepted.
+
+    `legacy` reproduces the scheme before 0.12.1, which also hashed ordering
+    settings; a stored legacy hash of the same policy is adopted, not reset."""
+    excluded = NON_POLICY_KEYS if legacy or ordering_affects_acceptance(config) else NON_POLICY_KEYS | ORDERING_KEYS
+    policy = {k: copy.deepcopy(v) for k, v in config.items() if k not in excluded}
     presets = []
     for preset in policy.pop('presets', []) or []:
         if not isinstance(preset, dict):
@@ -1507,9 +1534,14 @@ class App:
         if not catalogs:
             raise ValueError('no upstream catalogues found in the profile manifest')
         fingerprint = policy_fingerprint(config)
+        legacy = policy_fingerprint(config, legacy=True)
         with self.policy_lock:
             self.provider_errors_visible = not config.get('hideErrors') and 'stream' not in config.get('hideErrorsForResources', [])
-            changed = self.store.setting('policy') != fingerprint
+            stored = self.store.setting('policy')
+            changed = stored not in (fingerprint, legacy)
+            if not changed and stored != fingerprint:
+                # Same accepted-stream policy under the pre-0.12.1 hash.
+                self.store.setting('policy', fingerprint)
             if changed:
                 self.ready = False
             self.store.add_categories(catalogs, self.instance_id)

@@ -11,6 +11,13 @@
   directly, cached for six hours (unknown ids one hour, errors five minutes,
   at most three requests in flight).
 - Shelves and search are unchanged: they still list confirmed titles only.
+- Changing only how accepted streams are ordered in the playback profile
+  (preferred languages, qualities and other preferred lists, preferred and
+  ranked stream expressions, ranked regexes) no longer resets every
+  confirmation. Before, any such change emptied the shelves until everything
+  was checked again. It still resets when a filtering expression reads
+  scores, matches or positions (`seScore`, `rseMatched`, `slice`, `pin` …).
+  The first start adopts the stored pre-0.12.1 hash of the same policy.
 
 ## 0.12.0
 
