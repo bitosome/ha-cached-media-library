@@ -66,5 +66,12 @@ class OrderingPolicyTests(unittest.TestCase):
         self.assertFalse(app.store.visible('movie', 'tt0000010', time.time()))
 
 
+class PackagedVersionTests(unittest.TestCase):
+    def test_app_version_matches_the_packaged_version(self):
+        import server
+        with open(os.path.join(os.path.dirname(os.path.dirname(__file__)), 'config.yaml')) as handle:
+            self.assertIn('version: "%s"' % server.APP_VERSION, handle.read())
+
+
 if __name__ == '__main__':
     unittest.main()

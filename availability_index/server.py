@@ -60,7 +60,7 @@ FILTER_EXPRESSION_KEYS = ('requiredStreamExpressions', 'excludedStreamExpression
 ORDER_DEPENDENT = re.compile(r'\b(?:seScore|streamExpressionScore|regexScore|seMatched|seMatchedInRange|'
                              r'rseMatched|regexMatched|regexMatchedInRange|slice|pin|perGroup)\s*\(')
 STRICT_FILTER = "cached(service(streams, 'torbox'))"
-APP_VERSION = '0.12.0'  # Keep in sync with config.yaml; clients read it for caching.
+APP_VERSION = '0.12.1'  # Keep in sync with config.yaml; clients read it for caching.
 
 
 def encode(value):
