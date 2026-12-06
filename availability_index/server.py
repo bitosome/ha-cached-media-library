@@ -1223,6 +1223,29 @@ class Store:
                 meta['videos'] = [v for v in meta.get('videos') or [] if isinstance(v, dict) and aired(v, now)]
             return meta
 
+    def visible_alias(self, kind, ident, now=None):
+        """The confirmed identity a client's other id for the same title maps to.
+
+        Clients keep ids in their watch history. A title first seen as
+        `tmdb:<n>` and indexed later under its IMDb id (or the reverse) must
+        still open. Only an explicit TMDB/IMDb mapping links the two."""
+        now = time.time() if now is None else now
+        with self.lock:
+            native = re.fullmatch(r'tmdb:([1-9]\d{0,17})', ident)
+            if native:
+                rows = self.db.execute('SELECT imdb_id FROM tmdb_ids WHERE kind=? AND tmdb_id=? AND imdb_id IS NOT NULL',
+                                       (kind, int(native.group(1)))).fetchall()
+                candidates = [row['imdb_id'] for row in rows]
+            elif re.fullmatch(r'tt\d+', ident):
+                rows = self.db.execute('SELECT tmdb_id FROM tmdb_ids WHERE kind=? AND imdb_id=?', (kind, ident)).fetchall()
+                candidates = ['tmdb:' + str(row['tmdb_id']) for row in rows]
+            else:
+                return None
+            for candidate in candidates:
+                if candidate != ident and self.visible(kind, candidate, now):
+                    return candidate
+            return None
+
     def lookup(self, kind, ident):
         """Diagnostics for one title: why it is or is not published."""
         now = time.time()
@@ -1315,6 +1338,9 @@ class App:
             print('Title-level verification: %(shows)d shows now keep %(series_checks_after)d of '
                   '%(series_checks_before)d episode checks' % adopted, flush=True)
         self.metadata_errors = 0
+        self.direct_meta = {}
+        self.direct_meta_lock = threading.Lock()
+        self.direct_meta_slots = threading.BoundedSemaphore(3)
         self.ready = False
         self.error = 'Initialising'
         self.provider_errors_visible = False
@@ -1715,6 +1741,65 @@ class App:
             self.metadata_errors += 1
             self.store.save_meta(kind, ident, None, time.time())
 
+    DIRECT_META_TTL = 6 * 3600
+    DIRECT_META_MISS_TTL = 3600
+    DIRECT_META_ERROR_TTL = 300
+    DIRECT_META_CACHE = 500
+
+    def title_meta(self, kind, ident):
+        """Details for a title requested by id.
+
+        Shelves and search publish confirmed titles only. A client also asks
+        for ids it already holds (Continue Watching, history, favourites) for
+        titles that left the shelves or that it knows under another id. Those
+        must still show their name and artwork; whether they play is decided
+        by the playback profile, as for any title."""
+        meta = self.store.meta(kind, ident)
+        if meta is not None:
+            return meta
+        alias = self.store.visible_alias(kind, ident)
+        if alias is not None:
+            meta = self.store.meta(kind, alias)
+            if meta is not None:
+                meta['id'] = ident
+                return meta
+        return self.direct_title_meta(kind, ident)
+
+    def direct_title_meta(self, kind, ident):
+        if self.tmdb_meta is None or not re.fullmatch(r'tt\d{7,12}|tmdb:[1-9]\d{0,17}', ident):
+            return None
+        key = (kind, ident)
+        now = time.time()
+        with self.direct_meta_lock:
+            cached = self.direct_meta.get(key)
+            if cached is not None and cached[0] > now:
+                return copy.deepcopy(cached[1])
+        if not self.direct_meta_slots.acquire(timeout=20):
+            return None
+        try:
+            try:
+                meta, tmdb_id = self.tmdb_meta.meta(kind, ident, self.store.tmdb_hint(kind, ident))
+                imdb = meta.get('imdb_id')
+                if isinstance(imdb, str) and re.fullmatch(r'tt\d+', imdb):
+                    self.store.set_tmdb_identity(kind, tmdb_id, imdb, time.time() + 604800)
+                meta['id'] = ident
+                if kind == 'series':
+                    meta['videos'] = [v for v in meta.get('videos') or [] if isinstance(v, dict) and aired(v, now)]
+                ttl = self.DIRECT_META_TTL
+            except TMDBNotFound:
+                meta, ttl = None, self.DIRECT_META_MISS_TTL
+            except Exception:
+                self.metadata_errors += 1
+                meta, ttl = None, self.DIRECT_META_ERROR_TTL
+        finally:
+            self.direct_meta_slots.release()
+        with self.direct_meta_lock:
+            if len(self.direct_meta) >= self.DIRECT_META_CACHE:
+                for stale in sorted(self.direct_meta, key=lambda k: self.direct_meta[k][0])[:self.DIRECT_META_CACHE // 5]:
+                    del self.direct_meta[stale]
+            self.direct_meta[key] = (now + ttl, meta)
+        return copy.deepcopy(meta)
+
     def next_check(self, preferred):
         with self.store.lock:
             now = time.time()
@@ -1944,7 +2029,7 @@ class Handler(BaseHTTPRequestHandler):
         ident = unquote(parts[3].removesuffix('.json') if len(parts) == 4 else parts[3])
         if parts[1] == 'meta':
             app.prioritize(kind,ident=ident)
-            self.send({'meta': app.store.meta(kind, ident), 'cacheMaxAge': 30, 'staleRevalidate': 0, 'staleError': 0})
+            self.send({'meta': app.title_meta(kind, ident), 'cacheMaxAge': 30, 'staleRevalidate': 0, 'staleError': 0})
             return
         if parts[1] != 'catalog':
             self.send({'error': 'Not found'}, 404)

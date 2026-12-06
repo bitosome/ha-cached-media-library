@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.12.1
+
+- A title requested by id always gets its details, even when it is not on a
+  shelf right now. Continue Watching, history and favourites showed bare ids
+  such as `tmdb:10527` for titles that had left the shelves or that the index
+  holds under their other id (IMDb vs TMDB).
+- Resolution order: the confirmed index entry; the confirmed entry of the same
+  title under its other id (explicit TMDB/IMDb mapping only); then TMDB
+  directly, cached for six hours (unknown ids one hour, errors five minutes,
+  at most three requests in flight).
+- Shelves and search are unchanged: they still list confirmed titles only.
+
 ## 0.12.0
 
 - New shelf filter `certifications`: exact ratings (any of) in

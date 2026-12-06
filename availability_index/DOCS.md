@@ -128,6 +128,15 @@ cache entries do not establish stream availability or extend confirmations.
 The separate source profile is still required for any other catalogues, including
 curated family selections. Do not add the filtered cache app to that profile.
 
+## Details for titles requested by id (0.12.1)
+
+Shelves and search list confirmed titles only, but a client also asks for ids it
+already holds: Continue Watching, history and favourites. Those always get
+details: from the index if the title is confirmed, from the confirmed entry of
+the same title under its other id (an explicit TMDB/IMDb mapping), or else
+directly from TMDB, cached for six hours. This never adds a title to a shelf;
+whether it plays is decided by the playback profile.
+
 ## Direct TMDB metadata (0.10.0)
 
 With `tmdb_api_key` set, title, season and episode metadata is read from the
